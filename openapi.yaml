@@ -146,8 +146,8 @@ paths:
         Lists the results of the checks Guardara AI runs on connected cloud accounts, in order of `id`.
         Passing results are included: add `status=fail` for problems only. When a newer scan no longer
         finds a problem, its failed result goes away, or keeps its `id` and turns to `pass`, or to
-        `info` when the check no longer applies. Results of an account you removed stay in the list, but
-        their `updated_at` no longer moves.
+        `info` when the check no longer applies. Results of an account you removed stay in the list.
+        Leave them out by their `integration_id`.
       security: [{ apiToken: ["findings:read"] }]
       parameters:
         - name: status
