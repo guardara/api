@@ -1,0 +1,922 @@
+openapi: 3.1.0
+info:
+  title: Guardara AI API
+  version: "1"
+  summary: Read your organization's findings, issues, attack paths, SBOMs and compliance standing.
+  description: >-
+    A read-only REST API for SIEMs, scripts and data pipelines. Every request is a GET, every answer
+    covers only the organization the token belongs to, and nothing here changes your data.
+  contact:
+    name: Guardara
+    url: https://developer.guardara.ai
+    email: info@guardara.ai
+servers:
+  - url: https://www.guardara.ai/api/v1
+security:
+  - apiToken: []
+tags:
+  - name: Token
+    description: Check which organization a token belongs to and what it can read.
+  - name: Findings
+    description: What Guardara Sensor found, one record for each problem on each resource. The Sensor is the scanner you install on your own Linux hosts.
+  - name: Cloud checks
+    description: Results of the checks Guardara AI runs on the cloud accounts you connected, passes included.
+  - name: Issues
+    description: Findings from every source, grouped by the thing to fix, with a due date.
+  - name: Attack paths
+    description: Chains of findings that lead from an entry point to something worth protecting, and the changes that break the most of them.
+  - name: SBOMs
+    description: Software bills of materials your CI pipelines sent.
+  - name: Compliance
+    description: How your organization stands on each framework.
+paths:
+  /:
+    get:
+      operationId: getToken
+      tags: [Token]
+      summary: Describe the token
+      description: Returns the organization and scopes of the token you send. It needs no scope, so it is the quickest way to check that a token works.
+      responses:
+        "200":
+          description: The token is valid.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Token" }
+              example: { organization_id: 4182, token_id: 37, scopes: ["findings:read", "attack-paths:read"] }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /findings:
+    get:
+      operationId: listFindings
+      tags: [Findings]
+      summary: List findings
+      description: >-
+        Lists Guardara Sensor findings in order of `id`. Without a `status` filter it returns open,
+        suppressed and resolved findings. People set the last two in Guardara Sensor's console: when a
+        scan no longer finds a problem, the finding stays `open` and its `last_seen` stops moving.
+
+
+        [Guardara Sensor](https://www.guardara.ai/public/guardara-node) is optional. Without it this list
+        is empty, and [cloud checks](https://api.guardara.ai/cloud-checks/) have the problems in the
+        accounts you connected.
+
+
+        Findings of code scans in CI are not in this list. A repository whose last branch scan found
+        something has one [issue](https://api.guardara.ai/issues/) with `kind` `code`, and **Code scans**
+        in Guardara AI lists each finding.
+      security: [{ apiToken: ["findings:read"] }]
+      parameters:
+        - name: status
+          in: query
+          description: Only findings with this status.
+          schema: { $ref: "#/components/schemas/FindingStatus" }
+        - name: severity
+          in: query
+          description: Only findings of this severity.
+          schema: { $ref: "#/components/schemas/Severity" }
+        - name: domain
+          in: query
+          description: Only findings of this domain, for example `cwpp` or `runtime`. See `domain` in the response for the values.
+          schema: { type: string, maxLength: 64 }
+        - name: source_id
+          in: query
+          description: Only findings from this Sensor source (`source.id` in the response).
+          schema: { type: integer, minimum: 1 }
+        - name: min_risk
+          in: query
+          description: Only findings with at least this risk score. Findings without a score yet are left out.
+          schema: { type: integer, minimum: 0, maximum: 100 }
+        - $ref: "#/components/parameters/UpdatedSince"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of findings.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Finding" }, description: "The findings on this page." }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+              example:
+                data:
+                  - id: 90412
+                    source: { id: 12, name: Production }
+                    fingerprint: 38e3baac5d62345215a6733d801c97cdfa9e863603108d732da007332125d85a
+                    finding_source: cwpp
+                    check_id: cwpp/vulnerable-package
+                    domain: cwpp
+                    control: DEBIAN-CVE-2024-5535
+                    severity: critical
+                    status: open
+                    resource: libssl3@3.0.11-1~deb12u2
+                    account: ""
+                    region: ""
+                    title: libssl3 3.0.11-1~deb12u2 is affected by DEBIAN-CVE-2024-5535 (fixed in 3.0.15-1~deb12u1)
+                    rationale: The installed version is listed as affected by this advisory.
+                    remediation: Upgrade the package to 3.0.15-1~deb12u1 or later.
+                    risk_score: 60
+                    risk_factors:
+                      - { kind: severity, severity: critical, points: 50 }
+                      - { kind: in-use, evidence: /usr/lib/x86_64-linux-gnu/libssl.so.3 used by nginx, points: 10 }
+                    reachability: { state: in-use, last_seen: "2026-12-20T05:58:00Z", evidence: /usr/lib/x86_64-linux-gnu/libssl.so.3 used by nginx, window_days: 7, observed_since: "2026-11-02T09:30:00Z" }
+                    workload: null
+                    reported_severity: null
+                    scan_count: 9
+                    first_seen: "2026-12-01T06:00:00Z"
+                    last_seen: "2026-12-20T06:00:00Z"
+                    updated_at: "2026-12-20T06:02:11Z"
+                next_cursor: "90412"
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /cloud-checks:
+    get:
+      operationId: listCloudChecks
+      tags: [Cloud checks]
+      summary: List cloud check results
+      description: >-
+        Lists the results of the checks Guardara AI runs on connected cloud accounts, in order of `id`.
+        Passing results are included: add `status=fail` for problems only. When a newer scan no longer
+        finds a problem, its failed result goes away, or keeps its `id` and turns to `pass`, or to
+        `info` when the check no longer applies. Results of an account you removed stay in the list, but
+        their `updated_at` no longer moves.
+      security: [{ apiToken: ["findings:read"] }]
+      parameters:
+        - name: status
+          in: query
+          description: Only results with this status.
+          schema: { type: string, enum: [pass, fail, warning, info] }
+        - name: provider
+          in: query
+          description: Only results from this cloud.
+          schema: { type: string, enum: [aws, azure, gcp] }
+        - name: severity
+          in: query
+          description: Only results of this severity.
+          schema: { $ref: "#/components/schemas/Severity" }
+        - $ref: "#/components/parameters/UpdatedSince"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of check results.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/CloudCheck" }, description: "The check results on this page." }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+              example:
+                data:
+                  - id: 551207
+                    integration_id: 8
+                    provider: aws
+                    check_id: cspm/imdsv2-not-enforced
+                    check_name: EC2 instance i-0fedcba9876543210 allows IMDSv1 (token not required)
+                    category: Guardara checks
+                    status: fail
+                    severity: high
+                    resource_type: AWS::EC2::Instance
+                    resource_id: i-0fedcba9876543210
+                    region: us-east-1
+                    remediation: Set MetadataOptions HttpTokens=required (IMDSv2) on the instance (and as the launch-template default).
+                    risk_score: 35
+                    risk_factors:
+                      - { kind: severity, severity: high, points: 35 }
+                    reported_severity: null
+                    collected_at: "2026-11-28T04:00:12Z"
+                    updated_at: "2026-12-20T04:00:09Z"
+                next_cursor: null
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /issues:
+    get:
+      operationId: listIssues
+      tags: [Issues]
+      summary: List issues
+      description: >-
+        Lists issues in order of `id`. An issue groups the open findings on one asset, cloud resource or
+        repository. It is resolved when none are left, and reopens if they come back. Returns open issues
+        unless you ask for resolved ones.
+      security: [{ apiToken: ["findings:read"] }]
+      parameters:
+        - name: status
+          in: query
+          description: Open or resolved issues.
+          schema: { type: string, enum: [open, resolved], default: open }
+        - name: severity
+          in: query
+          description: Only issues of this severity.
+          schema: { $ref: "#/components/schemas/Severity" }
+        - name: overdue
+          in: query
+          description: "`true` for issues past their due date, `false` for the others, those without a due date included."
+          schema: { type: string, enum: ["true", "false"] }
+        - $ref: "#/components/parameters/UpdatedSince"
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of issues.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Issue" }, description: "The issues on this page." }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+              example:
+                data:
+                  - id: 3071
+                    kind: node
+                    title: payroll-web (i-0abc12de34f567890)
+                    top_finding: EC2 instance i-0abc12de34f567890 allows IMDSv1 (token not required)
+                    resource: i-0abc12de34f567890
+                    account: "111122223333"
+                    source: { id: 12, name: Production }
+                    repository: null
+                    tags: { team: payments }
+                    severity: high
+                    risk_score: 80
+                    finding_count: 2
+                    owner_user_id: 214
+                    owner_set_by: rule
+                    opened_at: "2026-11-10T06:00:00Z"
+                    severity_since: "2026-11-10T06:00:00Z"
+                    due_at: "2026-12-10T06:00:00Z"
+                    overdue: true
+                    resolved_at: null
+                    updated_at: "2026-12-20T06:05:00Z"
+                next_cursor: null
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /attack-paths:
+    get:
+      operationId: listAttackPaths
+      tags: [Attack paths]
+      summary: List attack paths
+      description: >-
+        Returns up to 200 attack paths, most severe first, with the findings that make up each one. This
+        list is not paged. Field names here are camelCase, and times are UTC written as
+        `YYYY-MM-DD HH:MM:SS`.
+      security: [{ apiToken: ["attack-paths:read"] }]
+      parameters:
+        - name: status
+          in: query
+          description: Paths with this status. Paths found by scans of connected accounts exist only while open.
+          schema: { $ref: "#/components/schemas/FindingStatus", default: open }
+        - name: source_id
+          in: query
+          description: Only paths from this Sensor source. Leaves out paths found by scans of connected accounts.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The attack paths.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/AttackPath" }, description: "The attack paths, most severe first." }
+              example:
+                data:
+                  - key: "node:90377"
+                    id: 90377
+                    sourceId: 12
+                    sourceName: Production
+                    kind: exposure-to-data
+                    checkId: graph/exposed-instance-data-access
+                    title: Internet-reachable instance i-0abc12de34f567890 (a public IP) can read S3 bucket example-payroll through role payroll-app
+                    severity: critical
+                    scannerSeverity: high
+                    resource: "i-0abc12de34f567890: s3://example-payroll"
+                    account: "111122223333"
+                    region: us-east-1
+                    rationale: An attacker who reaches this workload can take its identity's credentials from the metadata service and read the objects in this store. If the store holds sensitive data (a DSPM finding), that data is one hop from the internet.
+                    remediation: "Break the chain at any link: remove the internet exposure, limit the role's s3:GetObject to the buckets the workload needs, and enforce IMDSv2."
+                    firstSeen: "2026-11-10 06:00:00"
+                    lastSeen: "2026-12-20 06:00:00"
+                    hops:
+                      - { kind: internet, label: Internet }
+                      - { kind: workload, id: i-0abc12de34f567890, label: payroll-web, via: a public IP }
+                      - { kind: identity, id: payroll-app, label: IAM role payroll-app, via: instance profile }
+                      - { kind: store, id: "s3://example-payroll", label: S3 bucket example-payroll, via: "s3:GetObject" }
+                    data: { workload: i-0abc12de34f567890, store: "s3://example-payroll", label: S3 bucket example-payroll, all: false, sensitive: true }
+                    asset: { id: 771, sourceId: 12, assetId: i-0abc12de34f567890, type: "aws:ec2-instance", name: payroll-web, exposure: { public_ip: true, public_access: false } }
+                    links:
+                      - label: Sensitive data in S3 bucket example-payroll
+                        total: 1
+                        open: { critical: 1 }
+                        sample:
+                          - { id: 90388, title: "s3://example-payroll/export/keys.csv contains secret data (3 match(es))", severity: critical, checkId: dspm/sensitive-data, resource: "s3://example-payroll/export/keys.csv" }
+                      - label: Open findings on i-0abc12de34f567890
+                        total: 1
+                        open: { high: 1 }
+                        sample:
+                          - { id: 90371, title: EC2 instance i-0abc12de34f567890 allows IMDSv1 (token not required), severity: high, checkId: cspm/imdsv2-not-enforced, resource: i-0abc12de34f567890 }
+                    derived: false
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /attack-paths/fixes:
+    get:
+      operationId: listFixes
+      tags: [Attack paths]
+      summary: List what to fix first
+      description: >-
+        Returns up to 25 single changes ranked by how many open attack paths each one breaks, weighted by
+        severity. `total` counts all of them.
+      security: [{ apiToken: ["attack-paths:read"] }]
+      parameters:
+        - name: source_id
+          in: query
+          description: Only fixes for paths from this Sensor source.
+          schema: { type: integer, minimum: 1 }
+      responses:
+        "200":
+          description: The changes, most useful first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Fixes" }
+              example:
+                total: 14
+                data:
+                  - key: "remove-exposure|i-0abc12de34f567890"
+                    action: remove-exposure
+                    target: i-0abc12de34f567890
+                    title: Take i-0abc12de34f567890 off the internet
+                    how: Remove its public IP, internet-open security group or firewall rule, public Service or unauthenticated endpoint; put it behind a load balancer, VPN or authentication if it must be reached.
+                    paths:
+                      - { key: "node:90377", title: Internet-reachable instance i-0abc12de34f567890 (a public IP) can read S3 bucket example-payroll through role payroll-app, severity: critical }
+                    severities: { critical: 1 }
+                    weight: 10
+                    riskPoints: 45
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /sboms:
+    get:
+      operationId: listSboms
+      tags: [SBOMs]
+      summary: List SBOMs
+      description: Lists the SBOMs your pipelines sent, in order of `id`. Guardara AI keeps each one for at least 90 days.
+      security: [{ apiToken: ["sboms:read"] }]
+      parameters:
+        - name: name
+          in: query
+          description: Only SBOMs with exactly this name, usually the image or repository.
+          schema: { type: string, maxLength: 256 }
+        - name: image_digest
+          in: query
+          description: Only SBOMs of the image with this registry digest.
+          schema: { type: string, pattern: "^sha256:[0-9a-f]{64}$" }
+        - $ref: "#/components/parameters/After"
+        - $ref: "#/components/parameters/Limit"
+      responses:
+        "200":
+          description: A page of SBOMs.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data, next_cursor]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/Sbom" }, description: "The SBOMs on this page." }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+              example:
+                data:
+                  - id: 618
+                    name: "registry.example.com/app:1.4"
+                    kind: image
+                    os: { id: debian, version: "12", name: Debian GNU/Linux 12 (bookworm) }
+                    repository: example/app
+                    server_url: https://github.com
+                    ref: refs/heads/main
+                    commit_sha: 3f5d0c1a9b7e4d2286f0a1c5e8b97d4430a6f2be
+                    run_url: https://github.com/example/app/actions/runs/1234567890
+                    image_digest: "sha256:9b2c7f0e4a1d8c6b5e3f2a190d8c7b6a5f4e3d2c1b0a99887766554433221100"
+                    scanner_version: v1.9.0
+                    component_count: 142
+                    created_at: "2026-12-19T18:22:04Z"
+                next_cursor: null
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /sboms/{id}:
+    get:
+      operationId: getSbom
+      tags: [SBOMs]
+      summary: Get an SBOM
+      description: Returns one SBOM with its packages. Add `format` to get a CycloneDX 1.6 or SPDX 2.3 document instead.
+      security: [{ apiToken: ["sboms:read"] }]
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: The SBOM's `id`.
+          schema: { type: integer, minimum: 1 }
+        - name: format
+          in: query
+          description: Return the SBOM as a document in this format.
+          schema: { type: string, enum: [cyclonedx, spdx] }
+      responses:
+        "200":
+          description: The SBOM and its packages, or the document you asked for.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SbomDetail" }
+              example:
+                id: 618
+                name: "registry.example.com/app:1.4"
+                kind: image
+                os: { id: debian, version: "12", name: Debian GNU/Linux 12 (bookworm) }
+                repository: example/app
+                server_url: https://github.com
+                ref: refs/heads/main
+                commit_sha: 3f5d0c1a9b7e4d2286f0a1c5e8b97d4430a6f2be
+                run_url: https://github.com/example/app/actions/runs/1234567890
+                image_digest: "sha256:9b2c7f0e4a1d8c6b5e3f2a190d8c7b6a5f4e3d2c1b0a99887766554433221100"
+                scanner_version: v1.9.0
+                component_count: 1
+                created_at: "2026-12-19T18:22:04Z"
+                packages:
+                  - { ecosystem: deb, name: libssl3, version: 3.0.11-1~deb12u2, purl: "pkg:deb/debian/libssl3@3.0.11-1~deb12u2?distro=debian-12", found_in: [var/lib/dpkg/status] }
+            application/vnd.cyclonedx+json:
+              schema: { type: object, description: "A CycloneDX 1.6 document, with `format=cyclonedx`." }
+            application/spdx+json:
+              schema: { type: object, description: "An SPDX 2.3 document, with `format=spdx`." }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+  /compliance:
+    get:
+      operationId: listCompliance
+      tags: [Compliance]
+      summary: List standing on each framework
+      description: Returns your organization's current standing on every framework available to it. This list is not paged.
+      security: [{ apiToken: ["compliance:read"] }]
+      parameters:
+        - name: framework
+          in: query
+          description: Only this framework (`framework` in the response). Answers 404 if it is not available to the organization.
+          schema: { type: string, minLength: 1, maxLength: 64 }
+      responses:
+        "200":
+          description: Standing on each framework.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [data]
+                properties:
+                  data: { type: array, items: { $ref: "#/components/schemas/FrameworkStanding" }, description: "One record for each framework." }
+              example:
+                data:
+                  - framework: "cis:aws"
+                    name: CIS AWS Foundations
+                    posture: 87
+                    checks: { passed: 150, evaluated: 172, excepted: 4, total: 190 }
+                    controls: { total: 62, ready: 41, passed: 38, failed: 14, evidenced: 3, inReview: 1, noResults: 4, needsEvidence: 2 }
+        "400": { $ref: "#/components/responses/BadRequest" }
+        "401": { $ref: "#/components/responses/Unauthorized" }
+        "403": { $ref: "#/components/responses/Forbidden" }
+        "404": { $ref: "#/components/responses/NotFound" }
+        "429": { $ref: "#/components/responses/RateLimited" }
+        "500": { $ref: "#/components/responses/ServerError" }
+        "503": { $ref: "#/components/responses/Unavailable" }
+components:
+  securitySchemes:
+    apiToken:
+      type: http
+      scheme: bearer
+      bearerFormat: gapi_…
+      description: "An API token from Settings → API, sent as `Authorization: Bearer gapi_…`."
+  parameters:
+    UpdatedSince:
+      name: updated_since
+      in: query
+      description: Only records that changed at or after this RFC 3339 time, for example `2026-12-01T00:00:00Z`. Use it for incremental syncs.
+      schema: { type: string, format: date-time, maxLength: 40 }
+    After:
+      name: after
+      in: query
+      description: The `next_cursor` of the page before. Leave it out for the first page.
+      schema: { type: integer, minimum: 0, default: 0 }
+    Limit:
+      name: limit
+      in: query
+      description: How many records to return in a page.
+      schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+  responses:
+    BadRequest:
+      description: A parameter has a value the endpoint does not accept, or a name it does not know.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: unknown parameter sevrity } } }
+    Unauthorized:
+      description: The token is missing, mistyped, expired or revoked.
+      headers:
+        WWW-Authenticate: { schema: { type: string }, description: 'Bearer realm="guardara"' }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: "send an API token (Settings, API) as Authorization: Bearer; it may have been revoked or expired" } } }
+    Forbidden:
+      description: The token is valid but does not have the scope this endpoint needs.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: "this token does not have the findings:read scope" } } }
+    NotFound:
+      description: Nothing in your organization has that id or framework key.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: no SBOM with that id } } }
+    RateLimited:
+      description: The token made more than 120 requests in a minute. Wait as many seconds as `Retry-After` says.
+      headers:
+        Retry-After: { schema: { type: integer }, description: Seconds to wait before the next request. }
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: more than 120 requests a minute with this token; retry in 21s } } }
+    ServerError:
+      description: Something went wrong on our side. Try again; if it keeps happening, write to info@guardara.ai.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: the request failed } } }
+    Unavailable:
+      description: Guardara AI cannot reach its database for the moment. Try again shortly.
+      content: { application/json: { schema: { $ref: "#/components/schemas/Error" }, example: { error: the database is unavailable } } }
+  schemas:
+    Error:
+      type: object
+      description: Why a request failed.
+      required: [error]
+      properties:
+        error: { type: string, description: What went wrong, in one sentence. }
+    NextCursor:
+      type: [string, "null"]
+      description: Pass this as `after` to get the next page. It is null on the last page.
+    Severity:
+      type: string
+      description: How serious a problem is, from `critical` down to `info`.
+      enum: [critical, high, medium, low, info]
+    FindingStatus:
+      type: string
+      description: Where a finding stands.
+      enum: [open, suppressed, resolved]
+    Token:
+      type: object
+      description: The token you sent.
+      required: [organization_id, token_id, scopes]
+      properties:
+        organization_id: { type: integer, description: The organization the token reads. }
+        token_id: { type: integer, description: The token's own id. }
+        scopes:
+          type: array
+          description: What the token can read.
+          items: { type: string, enum: ["findings:read", "attack-paths:read", "sboms:read", "compliance:read"] }
+    Source:
+      type: object
+      description: A Guardara Sensor source.
+      required: [id, name]
+      properties:
+        id: { type: integer, description: The source's id. }
+        name: { type: string, description: The name your team gave it. }
+    RiskFactor:
+      type: object
+      description: One reason behind a risk score. `kind` says which other fields are present.
+      required: [kind, points]
+      properties:
+        kind: { type: string, enum: [severity, exposed, known-exploited, epss, attack-path, sensitive-data, in-use, not-in-use], description: What the factor is about. }
+        points: { type: integer, description: Points it adds to the score. Negative when it lowers it. }
+        severity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: "With `severity`: the severity counted." }
+        reason: { type: string, description: "With `exposed`: why the resource can be reached from the internet." }
+        cve: { type: string, description: "With `known-exploited` and `epss`: the vulnerability." }
+        ransomware: { type: boolean, description: "With `known-exploited`: whether CISA lists it as used by ransomware." }
+        epss: { type: number, minimum: 0, maximum: 1, description: "With `epss`: the probability of exploitation in the next 30 days." }
+        path: { type: string, description: "With `attack-path`: the title of the path the resource starts." }
+        sensitive: { type: boolean, description: "With `attack-path`: whether the path reaches sensitive data." }
+        store: { type: string, description: "With `sensitive-data`: the data store the path reaches." }
+        evidence: { type: string, description: "With `in-use`: the file of the package that was used, and by which process." }
+        days: { type: integer, description: "With `not-in-use`: how many days nothing used the package." }
+    Reachability:
+      type: [object, "null"]
+      description: Whether a vulnerable package is used at runtime. Null for other findings, and when no runtime sensor watched the host.
+      required: [state, window_days]
+      properties:
+        state: { type: string, enum: [in-use, not-in-use, unknown], description: What the sensor saw. }
+        last_seen: { type: string, format: date-time, description: When the package was last used. }
+        evidence: { type: string, description: "The file that was used, and by which process. Otherwise why the package counts as not in use, or as unknown." }
+        window_days: { type: integer, minimum: 1, maximum: 30, description: How many days the sensor looks back. }
+        observed_since: { type: string, format: date-time, description: When the sensor began to watch. }
+    Workload:
+      type: [object, "null"]
+      description: The container a runtime finding's process ran in. Null for other findings.
+      required: [container_id, runtime]
+      properties:
+        container_id: { type: string, description: The container's id. }
+        runtime: { type: string, enum: [docker, containerd, cri-o, ""], description: The container runtime. }
+        name: { type: string, description: The container's name. }
+        image: { type: string, description: The image reference it started from. }
+        image_digest: { type: string, description: The image's registry digest. }
+        image_id: { type: string, description: The image's local id. }
+        pod: { type: string, description: The Kubernetes pod. }
+        namespace: { type: string, description: The Kubernetes namespace. }
+        container: { type: string, description: The container's name in the pod. }
+        revision: { type: string, description: The image's `org.opencontainers.image.revision` label. }
+        source: { type: string, description: The image's `org.opencontainers.image.source` label. }
+    Finding:
+      type: object
+      description: One problem Guardara Sensor found on one resource.
+      required: [id, source, fingerprint, finding_source, check_id, domain, control, severity, status, resource, account, region, title, rationale, remediation, risk_score, risk_factors, reachability, workload, reported_severity, scan_count, first_seen, last_seen, updated_at]
+      properties:
+        id: { type: integer, description: The finding's id. Pages are in this order. }
+        source: { allOf: [{ $ref: "#/components/schemas/Source" }], description: The Sensor source that reported it. }
+        fingerprint: { type: string, description: Stays the same for the same problem on the same resource from one scan to the next. }
+        finding_source: { type: string, description: "The part of Guardara Sensor that found it, for example `posture` or `runtime`." }
+        check_id: { type: string, description: "The check that found it, for example `cwpp/vulnerable-package`." }
+        domain: { type: string, description: "The area it belongs to: `cspm` cloud configuration, `ciem` identities and entitlements, `iac` settings of workloads in a scanned Kubernetes cluster, `k8s` Kubernetes clusters and what the admission webhook found, `cwpp` workloads and images, `dspm` sensitive data, `runtime` runtime threats, `graph` combined risks, `aispm` AI services, `waap` web apps and APIs, `serverless` serverless functions, `surface` external attack surface, `dast` web app testing, `threat` threat detections, `coverage` scan coverage. New areas can be added." }
+        control: { type: string, description: "The benchmark control the check maps to, such as `CIS AWS 5.6`. For a vulnerable package it is the advisory's id, such as `CVE-2024-5535`, or `DEBIAN-CVE-2024-5535` for a Debian package. Other checks give a short label, such as `attack-path`. Can be empty." }
+        severity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: "Its severity, after any override your organization set." }
+        status: { allOf: [{ $ref: "#/components/schemas/FindingStatus" }], description: Where it stands. }
+        resource: { type: string, description: "The resource it is about. For a vulnerable package it is `name@version`, with the application's path in front for a language package: `source` says which Sensor's machine it is on." }
+        account: { type: string, description: The cloud account. Empty when there is none. }
+        region: { type: string, description: The cloud region. Empty when there is none. }
+        title: { type: string, description: What is wrong. }
+        rationale: { type: string, description: Why it matters. }
+        remediation: { type: string, description: How to fix it. }
+        risk_score: { type: [integer, "null"], minimum: 0, maximum: 100, description: How urgent it is to fix. Null until it is scored. }
+        risk_factors: { type: [array, "null"], items: { $ref: "#/components/schemas/RiskFactor" }, description: The reasons behind the score. }
+        reachability: { $ref: "#/components/schemas/Reachability" }
+        workload: { $ref: "#/components/schemas/Workload" }
+        reported_severity: { type: [string, "null"], enum: [critical, high, medium, low, info, null], description: The scanner's own severity when your organization overrides it. Null otherwise. }
+        scan_count: { type: integer, description: How many times it has been reported. }
+        first_seen: { type: string, format: date-time, description: When it was first reported. }
+        last_seen: { type: string, format: date-time, description: When it was last reported. }
+        updated_at: { type: string, format: date-time, description: When this record last changed. `updated_since` compares with this. }
+    CloudCheck:
+      type: object
+      description: The result of one check on one cloud resource.
+      required: [id, integration_id, provider, check_id, check_name, category, status, severity, resource_type, resource_id, region, remediation, risk_score, risk_factors, reported_severity, collected_at, updated_at]
+      properties:
+        id: { type: integer, description: The result's id. Pages are in this order. }
+        integration_id: { type: integer, description: The connected cloud account it came from. }
+        provider: { type: string, enum: [aws, azure, gcp, oci], description: The cloud. }
+        check_id: { type: string, description: "The check, for example `cspm/imdsv2-not-enforced`." }
+        check_name: { type: string, description: What the check says. }
+        category: { type: string, description: The group the check belongs to. }
+        status: { type: string, enum: [pass, fail, warning, info], description: The result. }
+        severity: { type: [string, "null"], enum: [critical, high, medium, low, info, null], description: "Its severity, after any override your organization set." }
+        resource_type: { type: [string, "null"], description: The kind of resource. }
+        resource_id: { type: [string, "null"], description: "The resource. For a vulnerable package it is the image, function or instance, followed by a colon and the package." }
+        region: { type: [string, "null"], description: The cloud region. }
+        remediation: { type: [string, "null"], description: How to fix it. }
+        risk_score: { type: [integer, "null"], minimum: 0, maximum: 100, description: How urgent a failed result is to fix. Null until it is scored. }
+        risk_factors: { type: [array, "null"], items: { $ref: "#/components/schemas/RiskFactor" }, description: The reasons behind the score. }
+        reported_severity: { type: [string, "null"], enum: [critical, high, medium, low, info, null], description: The scanner's own severity when your organization overrides it. Null otherwise. }
+        collected_at: { type: string, format: date-time, description: When this result was first recorded. `updated_at` moves each time a scan reports it. }
+        updated_at: { type: string, format: date-time, description: When this record last changed. `updated_since` compares with this. }
+    Issue:
+      type: object
+      description: The open findings on one asset, cloud resource or repository, with an owner and a due date.
+      required: [id, kind, title, top_finding, resource, account, source, repository, tags, severity, risk_score, finding_count, owner_user_id, owner_set_by, opened_at, severity_since, due_at, overdue, resolved_at, updated_at]
+      properties:
+        id: { type: integer, description: The issue's id. Pages are in this order. }
+        kind: { type: string, enum: [node, hosted, code], description: "`node` for an asset Guardara Sensor reports, `hosted` for a resource in a connected account, `code` for a repository." }
+        title: { type: string, description: What the issue is about. }
+        top_finding: { type: string, description: The title of its worst finding. }
+        resource: { type: string, description: The resource to fix. }
+        account: { type: [string, "null"], description: "The cloud account of an issue from Guardara Sensor. Null for the others: `source` names the connected account." }
+        source: { allOf: [{ $ref: "#/components/schemas/IssueSource" }], description: Where its findings come from. }
+        repository: { type: [string, "null"], description: "The repository, as `owner/name`. For a code issue, and for one from Guardara Sensor when the container image names its source." }
+        tags: { type: [object, "null"], additionalProperties: { type: string }, description: The tags of an asset that Guardara Sensor reports. Null for other issues. }
+        severity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: Its worst finding's severity. }
+        risk_score: { type: [integer, "null"], minimum: 0, maximum: 100, description: Its highest risk score. }
+        finding_count: { type: integer, description: "How many open findings it groups, or grouped when it was resolved." }
+        owner_user_id: { type: [integer, "null"], description: "The number of the person who owns it in Guardara AI. The API doesn't give a name: the issue's page in Guardara AI shows it." }
+        owner_set_by: { type: [string, "null"], enum: [person, rule, null], description: Whether a person or an owner rule set the owner. }
+        opened_at: { type: string, format: date-time, description: When it opened. }
+        severity_since: { type: string, format: date-time, description: When it reached its current severity or a higher one. The time to fix counts from here. }
+        due_at: { type: [string, "null"], format: date-time, description: When it is due. Null when the severity has no deadline. }
+        overdue: { type: boolean, description: Whether it is open past its due date. }
+        resolved_at: { type: [string, "null"], format: date-time, description: When it was resolved. }
+        updated_at: { type: string, format: date-time, description: When this record last changed. `updated_since` compares with this. }
+    IssueSource:
+      type: object
+      description: Where an issue's findings come from.
+      required: [id, name]
+      properties:
+        id: { type: [integer, "null"], description: The Sensor source or connected account. Null for code. }
+        name: { type: string, description: Its name. }
+    SeverityCounts:
+      type: object
+      description: A count for each severity that has any.
+      propertyNames: { $ref: "#/components/schemas/Severity" }
+      additionalProperties: { type: integer }
+    Hop:
+      type: object
+      description: One step of an attack path.
+      required: [kind, label]
+      properties:
+        kind: { type: string, enum: [internet, workload, identity, cloud-identity, store, cluster, admin], description: What the hop is. }
+        id: { type: string, description: The resource at this hop. }
+        label: { type: string, description: Its name. }
+        via: { type: string, description: "How the hop before reaches it, for example `a public IP` or `s3:GetObject`." }
+    LinkedFinding:
+      type: object
+      description: A finding that is part of an attack path.
+      required: [id, title, severity, checkId, resource]
+      properties:
+        id: { type: integer, description: The finding or check result. }
+        title: { type: string, description: What is wrong. }
+        severity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: Its severity. }
+        checkId: { type: string, description: The check that found it. }
+        resource: { type: string, description: The resource it is about. }
+        href: { type: string, description: "Its page in the console, as a path. Left out for a Sensor finding in a path that a check reported." }
+    PathLink:
+      type: object
+      description: A group of findings that make up an attack path.
+      required: [label, total, open, sample]
+      properties:
+        label: { type: string, description: What these findings are. }
+        total: { type: integer, description: How many there are. }
+        open: { allOf: [{ $ref: "#/components/schemas/SeverityCounts" }], description: How many are open at each severity. }
+        sample: { type: array, items: { $ref: "#/components/schemas/LinkedFinding" }, description: "Up to five of them, worst first." }
+    DataReached:
+      type: [object, "null"]
+      description: The data store an attack path reaches. Null for other kinds of path.
+      required: [workload, store, label, all, sensitive]
+      properties:
+        workload: { type: string, description: The workload that can read the store. Empty when the store itself is public. }
+        store: { type: string, description: The store. }
+        label: { type: string, description: The store in words. }
+        all: { type: boolean, description: Whether the workload can read every store of this kind. }
+        sensitive: { type: boolean, description: Whether sensitive data was found in it. }
+    AssetExposure:
+      type: object
+      description: How an asset can be reached.
+      properties:
+        public_ip: { type: boolean, description: Whether it has a public IP. }
+        public_access: { type: boolean, description: Whether anyone can access it. }
+    PathAsset:
+      type: [object, "null"]
+      description: "The asset an attack path starts from, when Guardara Sensor lists it."
+      required: [id, sourceId, assetId, type, name, exposure]
+      properties:
+        id: { type: integer, description: The asset record. }
+        sourceId: { type: integer, description: The Sensor source. }
+        assetId: { type: string, description: The resource. }
+        type: { type: string, description: The kind of asset. }
+        name: { type: string, description: Its name. }
+        exposure: { allOf: [{ $ref: "#/components/schemas/AssetExposure" }], description: How it can be reached. }
+    AttackPath:
+      type: object
+      description: A chain of findings from an entry point to something worth protecting.
+      required: [key, id, sourceId, sourceName, kind, checkId, title, severity, scannerSeverity, resource, account, region, rationale, remediation, firstSeen, lastSeen, hops, data, asset, links, derived]
+      properties:
+        key: { type: string, description: Identifies the path. Use this rather than `id` to tell paths apart. }
+        id: { type: integer, description: The finding or check result behind the path. }
+        sourceId: { type: integer, description: The Sensor source. 0 when a scan of a connected account found the path. }
+        sourceName: { type: string, description: "The Sensor source's name, or the connected account's name followed by `(hosted scan)`. Just `Hosted scan` for a derived path." }
+        kind: { type: string, enum: [exposure-to-privilege, privilege-escalation, exposure-without-logging, exposure-to-data, exploitable-exposure, public-writable-store, leaked-credential, public-sensitive-data, ai-data-poisoning, open-ai-gateway], description: The pattern the path follows. }
+        checkId: { type: string, description: The check that found it. }
+        title: { type: string, description: The path in one sentence. }
+        severity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: "Its severity, raised when it reaches sensitive data." }
+        scannerSeverity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: "Its severity before sensitive data is counted. For a derived path, that of its worst finding." }
+        resource: { type: string, description: "Where the path starts. For a path to data, a colon and the store follow. `account` when it concerns the whole account." }
+        account: { type: string, description: The cloud account. }
+        region: { type: string, description: The cloud region. }
+        rationale: { type: string, description: Why it is a path. }
+        remediation: { type: string, description: How to break it. }
+        firstSeen: { type: string, description: "When it was first reported, in UTC, as `YYYY-MM-DD HH:MM:SS`." }
+        lastSeen: { type: string, description: "When it was last reported, in UTC, as `YYYY-MM-DD HH:MM:SS`." }
+        hops: { type: [array, "null"], items: { $ref: "#/components/schemas/Hop" }, description: The steps of the path in order. Null when the scanner recorded none. }
+        data: { $ref: "#/components/schemas/DataReached" }
+        asset: { $ref: "#/components/schemas/PathAsset" }
+        links: { type: array, items: { $ref: "#/components/schemas/PathLink" }, description: "The findings that make the path, in groups. Fixing one can break it." }
+        derived: { type: boolean, description: Whether Guardara AI put the path together from separate findings rather than one check reporting it. }
+    BrokenPath:
+      type: object
+      description: An attack path that a change breaks.
+      required: [key, title, severity]
+      properties:
+        key: { type: string, description: The path's `key`. }
+        title: { type: string, description: The path in one sentence. }
+        severity: { allOf: [{ $ref: "#/components/schemas/Severity" }], description: Its severity. }
+    Fix:
+      type: object
+      description: One change that breaks attack paths.
+      required: [key, action, target, title, how, paths, severities, weight, riskPoints]
+      properties:
+        key: { type: string, description: Identifies the change. }
+        action: { type: string, enum: [remove-exposure, patch-kev, remove-public-access, remove-escalation, require-sign-in, revoke-key], description: The kind of change. }
+        target: { type: string, description: The resource to change. }
+        title: { type: string, description: The change in one sentence. }
+        how: { type: string, description: How to make it. }
+        paths: { type: array, items: { $ref: "#/components/schemas/BrokenPath" }, description: The attack paths it breaks. }
+        severities: { allOf: [{ $ref: "#/components/schemas/SeverityCounts" }], description: How many of them there are at each severity. }
+        weight: { type: integer, description: "The paths it breaks, weighted: 10 for critical, 5 for high, 2 for medium, 1 for low." }
+        riskPoints: { type: integer, description: Risk points it takes off open findings. }
+    Fixes:
+      type: object
+      description: The changes to make first.
+      required: [total, data]
+      properties:
+        total: { type: integer, description: How many changes there are in all. }
+        data: { type: array, items: { $ref: "#/components/schemas/Fix" }, description: "The 25 most useful ones, best first." }
+    OperatingSystem:
+      type: [object, "null"]
+      description: An image's operating system. Null when there is none.
+      required: [id, version, name]
+      properties:
+        id: { type: string, description: "Its id, for example `debian`." }
+        version: { type: [string, "null"], description: Its version. }
+        name: { type: [string, "null"], description: Its full name. }
+    Sbom:
+      type: object
+      description: The packages in a container image or a checkout, sent by a CI pipeline.
+      required: [id, name, kind, os, repository, server_url, ref, commit_sha, run_url, image_digest, scanner_version, component_count, created_at]
+      properties:
+        id: { type: integer, description: The SBOM's id. Pages are in this order. }
+        name: { type: string, description: The image or repository it describes. }
+        kind: { type: string, enum: [image, directory], description: A container image or a checkout. }
+        os: { $ref: "#/components/schemas/OperatingSystem" }
+        repository: { type: [string, "null"], description: "The repository it was built from, as `owner/name`." }
+        server_url: { type: [string, "null"], description: The code host. }
+        ref: { type: [string, "null"], description: The git ref. }
+        commit_sha: { type: [string, "null"], description: The commit. }
+        run_url: { type: [string, "null"], description: The CI run. }
+        image_digest: { type: [string, "null"], description: The image's registry digest. }
+        scanner_version: { type: string, description: The Guardara Sensor version that made it. }
+        component_count: { type: integer, description: How many packages it lists. }
+        created_at: { type: string, format: date-time, description: When it was sent. }
+    Package:
+      type: object
+      description: A package an SBOM lists.
+      required: [ecosystem, name, version, purl, found_in]
+      properties:
+        ecosystem: { type: string, description: "The package type, for example `deb` or `npm`." }
+        name: { type: string, description: The package. }
+        version: { type: string, description: Its version. }
+        purl: { type: string, description: Its package URL. }
+        found_in: { type: array, items: { type: string }, description: The files it was found in. }
+    SbomDetail:
+      description: An SBOM with its packages.
+      allOf:
+        - $ref: "#/components/schemas/Sbom"
+        - type: object
+          required: [packages]
+          properties:
+            packages: { type: array, items: { $ref: "#/components/schemas/Package" }, description: "The packages, in order of `purl`." }
+    CheckCounts:
+      type: object
+      description: A framework's automated checks.
+      required: [passed, evaluated, excepted, total]
+      properties:
+        passed: { type: integer, description: "Checks that pass, and those whose only failures are accepted risks." }
+        evaluated: { type: integer, description: Checks with a result. }
+        excepted: { type: integer, description: Checks with a failure covered by an accepted risk. }
+        total: { type: integer, description: All its checks. }
+    ControlCounts:
+      type: object
+      description: A framework's controls by where they stand.
+      required: [total, ready, passed, failed, evidenced, inReview, noResults, needsEvidence]
+      properties:
+        total: { type: integer, description: All its controls. }
+        ready: { type: integer, description: Passed or evidenced. }
+        passed: { type: integer, description: Their checks pass. }
+        failed: { type: integer, description: A check fails. }
+        evidenced: { type: integer, description: Covered by approved evidence. }
+        inReview: { type: integer, description: Evidence is waiting for approval. }
+        noResults: { type: integer, description: Has checks but no results yet. }
+        needsEvidence: { type: integer, description: Needs evidence from a person. }
+    FrameworkStanding:
+      type: object
+      description: Where your organization stands on one framework.
+      required: [framework, name, posture, checks, controls]
+      properties:
+        framework: { type: string, description: "The framework's key, for example `cis:aws`." }
+        name: { type: string, description: Its name. }
+        posture: { type: [integer, "null"], minimum: 0, maximum: 100, description: The share of check results that pass. Null when there are none. }
+        checks: { allOf: [{ $ref: "#/components/schemas/CheckCounts" }], description: Its automated checks. }
+        controls: { allOf: [{ $ref: "#/components/schemas/ControlCounts" }], description: Its controls by where they stand. }
